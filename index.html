@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Ayra UPVC Group</title>
+  <meta name="theme-color" content="#0b1324" />
+  <link rel="manifest" href="./manifest.json" />
+  <style>
+    :root { --bg:#0b1324; --card:#111c33; --panel:#f8fafc; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --amber:#f59e0b; --amber-dk:#b45309; --ok:#15803d; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:#eef2f6; color:var(--ink); }
+    .gate { min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px; background:radial-gradient(circle at top,#1e293b,#0b1324 70%); color:#fff; }
+    .gate-box { width:100%; max-width:400px; background:rgba(255,255,255,0.06); border:1px solid rgba(245,158,11,0.45); border-radius:20px; padding:24px; }
+    .gate-box h1 { margin:0 0 6px; font-size:1.5rem; color:#fde68a; }
+    .gate-box p { margin:0 0 16px; color:#cbd5e1; font-size:0.88rem; }
+    label { display:block; font-size:0.78rem; font-weight:700; color:#475569; margin-bottom:4px; }
+    .gate label { color:#e2e8f0; }
+    input, select { width:100%; padding:10px 12px; border-radius:10px; border:1px solid var(--line); font:inherit; background:#fff; color:var(--ink); margin-bottom:10px; }
+    .btn { width:100%; padding:11px 14px; border-radius:10px; border:0; font:inherit; font-weight:700; cursor:pointer; }
+    .btn-gold { background:var(--amber); color:#0b1324; }
+    .btn-dark { background:#0b1324; color:#fde68a; }
+    .btn-soft { background:#e2e8f0; color:var(--ink); }
+    .top { background:var(--bg); color:#fff; padding:12px 16px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; position:sticky; top:0; z-index:20; }
+    .top strong { color:#fde68a; font-size:1.05rem; }
+    .wrap { max-width:960px; margin:0 auto; padding:14px; }
+    .card { background:#fff; border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:12px; }
+    .row { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+    .kpis { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:12px; }
+    .kpi { background:#fff; border:1px solid var(--line); border-radius:12px; padding:12px; }
+    .kpi span { font-size:0.72rem; text-transform:uppercase; color:var(--muted); font-weight:700; }
+    .kpi b { display:block; font-size:1.35rem; margin-top:2px; color:#0b1324; }
+    table { width:100%; border-collapse:collapse; font-size:0.86rem; }
+    th, td { padding:8px; border-bottom:1px solid var(--line); text-align:left; }
+    th { background:#f8fafc; color:var(--muted); font-size:0.74rem; text-transform:uppercase; }
+    .pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:0.74rem; font-weight:700; background:#fef3c7; color:#92400e; }
+    .toast { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:#0b1324; color:#fde68a; padding:9px 16px; border-radius:999px; font-weight:700; font-size:0.84rem; z-index:99; }
+    @media print { .no-print { display:none !important; } }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <div id="toast" class="toast" style="display:none;"></div>
+  <script>
+    const KEY = "ayra_upvc_v3_priv";
+    const BAR_USABLE_MM = 5791; // 19.0 ft usable (19.5 ft raw minus 6 in trim)
+    const defaultData = {
+      groupCode: "AYRA-CHURU",
+      memberName: "",
+      role: "Member",
+      ratePerSqft: 420,
+      syncUrl: "",
+      orders: [
+        { id: 1, client: "Hall Sliding", w: 1800, h: 1350, qty: 1, type: "3-Track UPVC", status: "Queued" },
+        { id: 2, client: "Bedroom Door", w: 900, h: 2100, qty: 1, type: "Casement / Flush UPVC", status: "In Cutting" }
+      ]
+    };
+    let state = (() => {
+      try { return { ...defaultData, ...JSON.parse(localStorage.getItem(KEY) || "{}") }; }
+      catch { return structuredClone(defaultData); }
+    })();
+    let unlocked = false;
+    let installEvt = null;
+
+    function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
+    function toast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg; el.style.display = "block";
+      clearTimeout(window.__t); window.__t = setTimeout(() => el.style.display = "none", 2200);
+    }
+    function sqft(w, h, q) { return ((w * h) / 92903.04) * (q || 1); }
+    function barEstimate(orders) {
+      const mmTotal = orders.reduce((s, o) => s + ((Number(o.w) + Number(o.h)) * 2 * (Number(o.qty) || 1)), 0);
+      return Math.max(1, Math.ceil(mmTotal / BAR_USABLE_MM));
+    }
+
+    function unlockGroup(e) {
+      e.preventDefault();
+      const code = document.getElementById("gCode").value.trim();
+      const name = document.getElementById("gName").value.trim() || "Group Member";
+      const role = document.getElementById("gRole").value;
+      if (code.length < 4) return toast("Use a group passcode of 4+ chars");
+      state.groupCode = code; state.memberName = name; state.role = role;
+      unlocked = true; save(); render();
+    }
+
+    function addOrder(e) {
+      e.preventDefault();
+      const client = document.getElementById("oClient").value.trim() || "Unit";
+      const w = Number(document.getElementById("oW").value) || 1200;
+      const h = Number(document.getElementById("oH").value) || 1200;
+      const qty = Math.max(1, Number(document.getElementById("oQty").value) || 1);
+      const type = document.getElementById("oType").value;
+      state.orders.unshift({ id: Date.now(), client, w, h, qty, type, status: "Queued" });
+      save(); render(); toast("Added UPVC item");
+    }
+
+    function setStatus(id, status) {
+      const item = state.orders.find(x => x.id === id);
+      if (item) { item.status = status; save(); render(); }
+    }
+
+    function removeOrder(id) {
+      state.orders = state.orders.filter(x => x.id !== id);
+      save(); render();
+    }
+
+    async function syncPush() {
+      if (!state.syncUrl) return toast("Add a Firebase JSON sync URL first");
+      try {
+        const res = await fetch(state.syncUrl, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ updatedAt: Date.now(), by: state.memberName, orders: state.orders }) });
+        toast(res.ok ? "Synced to private group" : "Sync rejected");
+      } catch { toast("Offline — saved locally"); }
+    }
+
+    async function syncPull() {
+      if (!state.syncUrl) return toast("Add a Firebase JSON sync URL first");
+      try {
+        const res = await fetch(state.syncUrl);
+        const data = await res.json();
+        if (Array.isArray(data.orders)) { state.orders = data.orders; save(); render(); toast("Pulled group updates"); }
+      } catch { toast("Could not pull updates"); }
+    }
+
+    function exportJson() {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `ayra-group-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+    }
+
+    function render() {
+      const root = document.getElementById("root");
+      if (!unlocked) {
+        root.innerHTML = `
+          <div class="gate">
+            <form class="gate-box" onsubmit="unlockGroup(event)">
+              <h1>Ayra UPVC Group</h1>
+              <p>Fresh UPVC windows &amp; doors app for your private crew. Local-first storage.</p>
+              <label>Your Name</label>
+              <input id="gName" value="${state.memberName}" placeholder="e.g., Sahil" required />
+              <label>Role</label>
+              <select id="gRole">
+                <option ${state.role==="Master"?"selected":""}>Master</option>
+                <option ${state.role==="Admin"?"selected":""}>Admin</option>
+                <option ${state.role==="Member"?"selected":""}>Member</option>
+              </select>
+              <label>Private Group Passcode</label>
+              <input id="gCode" type="password" value="${state.groupCode}" required />
+              <button class="btn btn-gold" type="submit">Enter Private Workspace</button>
+            </form>
+          </div>`;
+        return;
+      }
+
+      const totalArea = state.orders.reduce((s, o) => s + sqft(o.w, o.h, o.qty), 0);
+      const bars = barEstimate(state.orders);
+      const estAmt = Math.round(totalArea * (Number(state.ratePerSqft) || 420));
+
+      root.innerHTML = `
+        <header class="top no-print">
+          <div><strong>Ayra UPVC Group</strong> <span style="font-size:0.8rem;color:#cbd5e1;">• ${state.memberName} (${state.role})</span></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            ${installEvt ? `<button class="btn btn-gold" style="width:auto;padding:6px 10px;" onclick="installEvt.prompt()">Install</button>` : ""}
+            <button class="btn btn-soft" style="width:auto;padding:6px 10px;" onclick="window.print()">PDF Quote</button>
+            <button class="btn btn-soft" style="width:auto;padding:6px 10px;" onclick="unlocked=false;render();">Lock</button>
+          </div>
+        </header>
+        <main class="wrap">
+          <div class="kpis">
+            <div class="kpi"><span>Total Sq. Ft.</span><b>${totalArea.toFixed(1)}</b></div>
+            <div class="kpi"><span>Est. 19 ft Bars</span><b>${bars}</b></div>
+            <div class="kpi"><span>Quote (₹)</span><b>₹${estAmt.toLocaleString("en-IN")}</b></div>
+          </div>
+          <form class="card no-print" onsubmit="addOrder(event)">
+            <div class="row">
+              <div><label>Item / Room</label><input id="oClient" placeholder="Drawing Room" required /></div>
+              <div><label>Width (mm)</label><input id="oW" type="number" value="1200" required /></div>
+              <div><label>Height (mm)</label><input id="oH" type="number" value="1200" required /></div>
+              <div><label>Qty</label><input id="oQty" type="number" min="1" value="1" required /></div>
+              <div><label>UPVC Type</label><select id="oType"><option>3-Track UPVC</option><option>2-Track Sliding</option><option>Casement / Flush UPVC</option><option>Fixed UPVC</option></select></div>
+            </div>
+            <button class="btn btn-dark" type="submit">+ Add UPVC Window / Door</button>
+          </form>
+          <div class="card">
+            <table>
+              <thead><tr><th>Item</th><th>Size (mm)</th><th>Type</th><th>Sq. Ft.</th><th>Status</th><th class="no-print"></th></tr></thead>
+              <tbody>
+                ${state.orders.map(o => `
+                  <tr>
+                    <td><b>${o.client}</b> ×${o.qty}</td>
+                    <td>${o.w} × ${o.h}</td>
+                    <td>${o.type}</td>
+                    <td>${sqft(o.w, o.h, o.qty).toFixed(2)}</td>
+                    <td>
+                      <select style="margin:0;padding:5px;" onchange="setStatus(${o.id},this.value)">
+                        ${["Queued","In Cutting","Installed"].map(st => `<option ${o.status===st?"selected":""}>${st}</option>`).join("")}
+                      </select>
+                    </td>
+                    <td class="no-print"><button class="btn btn-soft" style="width:auto;padding:4px 8px;" onclick="removeOrder(${o.id})">✕</button></td>
+                  </tr>`).join("")}
+              </tbody>
+            </table>
+          </div>
+          <div class="card no-print">
+            <div class="row">
+              <div><label>Rate / Sq. Ft. (₹)</label><input type="number" value="${state.ratePerSqft}" onchange="state.ratePerSqft=Number(this.value)||420;save();render();" /></div>
+              <div><label>Group Sync JSON URL (Optional)</label><input value="${state.syncUrl}" placeholder="https://.../ayra_group.json" onchange="state.syncUrl=this.value.trim();save();" /></div>
+            </div>
+            <div class="row">
+              <button class="btn btn-soft" onclick="syncPush()">Push Group</button>
+              <button class="btn btn-soft" onclick="syncPull()">Pull Group</button>
+              <button class="btn btn-dark" onclick="exportJson()">Backup JSON</button>
+            </div>
+          </div>
+        </main>`;
+    }
+
+    window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; render(); });
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
+    render();
+  </script>
+</body>
+</html>
